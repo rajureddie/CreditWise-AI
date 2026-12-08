@@ -129,8 +129,25 @@ td strong { color: var(--ink); }
 .campaign-last strong { display: block; margin-top: 5px; font: 400 1.45rem var(--display); }
 .campaign-last dl { display: flex; flex-wrap: wrap; column-gap: 27px; margin: 0; }
 .campaign-last dd { margin: 3px 0 0; font-weight: 700; font-variant-numeric: tabular-nums; }
-.campaign-overview { display: grid; grid-template-columns: minmax(0, 1fr) 222px; gap: 16px; margin-bottom: 20px; }
-.campaign-review, .campaign-execution { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.workflow-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 22px 0 10px; }
+.workflow-header h2 { font: 400 1.45rem var(--display); }
+.workflow-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 20px; }
+.workflow-card { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.workflow-card header { display: flex; align-items: center; gap: 10px; }
+.workflow-card h2 { font-size: 1.02rem; }
+.workflow-card header p, .workflow-status { margin-top: 3px; color: var(--muted); font-size: .8rem; }
+.workflow-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 6px; background: #e0eee2; color: #2d5947; }
+.workflow-card:nth-child(2) .workflow-icon { background: #f1e9d6; color: #765022; }
+.workflow-stats { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0; padding: 9px 0; border-block: 1px solid var(--line); }
+.workflow-stats dt { font-size: .78rem; color: var(--muted); }
+.workflow-stats dd { margin: 2px 0 0; font: 400 1.55rem var(--display); }
+.workflow-card footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; margin-top: auto; }
+.workflow-history { margin-bottom: 16px; }
+.workflow-sample { padding: 10px 12px; border: 1px solid var(--line); border-radius: 5px; background: var(--paper); }
+.workflow-sample summary { cursor: pointer; font-weight: 650; }
+.workflow-sample strong, .workflow-sample p { display: block; margin-top: 8px; }
+.workflow-sample small { display: block; margin-top: 5px; }
+.campaign-review { margin-bottom: 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .section-heading { padding: 15px 16px; border-bottom: 1px solid var(--line); }
 .section-heading p { margin-top: 4px; color: var(--muted); font-size: .81rem; }
 .campaign-metrics { display: grid; grid-template-columns: 1fr 1.08fr 1.12fr; }
@@ -146,10 +163,6 @@ td strong { color: var(--ink); }
 .tier-legend li { display: flex; align-items: center; gap: 3px; }
 .tier-legend li span { width: 7px; height: 7px; border-radius: 2px; }
 .tier-legend b { color: var(--ink); }
-.campaign-execution { display: grid; align-content: start; justify-items: start; gap: 9px; padding: 15px 16px; background: #edefe5; }
-.campaign-execution h2 { font-size: 1.02rem; }
-.campaign-execution p { color: var(--muted); font-size: .82rem; line-height: 1.4; }
-.campaign-execution .button { margin-top: 2px; }
 .delivery-mode { display: inline-flex; align-items: center; gap: 7px; color: #3d5849; font-size: .81rem; font-weight: 650; }
 .delivery-mode i { width: 7px; height: 7px; border-radius: 50%; background: #8d825e; }
 .delivery-mode i.live { background: #398455; }
@@ -187,6 +200,7 @@ td strong { color: var(--ink); }
 .timeline-event p { margin-top: 5px; color: var(--muted); font-size: .84rem; line-height: 1.45; overflow-wrap: anywhere; }
 .activity-timeline time { padding-top: 5px; color: var(--muted); font-size: .77rem; white-space: nowrap; }
 .activity-empty { padding: 24px 18px; color: var(--muted); }
+.timeline-context { margin-top: 5px; color: var(--muted); font-size: .8rem; }
 
 .chat-card { display: flex; flex-direction: column; height: min(68vh, 700px); min-height: 440px; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .chat-transcript { flex: 1; min-height: 0; overflow-y: auto; padding: 23px; }
@@ -263,16 +277,12 @@ td strong { color: var(--ink); }
 
 @media (max-width: 1120px) {
   .layout { grid-template-columns: 190px minmax(0, 1fr); }
-  .campaign-overview { grid-template-columns: minmax(0, 1fr) 190px; }
   .campaign-metric { padding-inline: 11px; }
 }
 @media (max-width: 920px) {
   .page-heading { align-items: flex-start; flex-wrap: wrap; }
   .campaign-planner { align-items: flex-start; flex-direction: column; }
-  .activity-layout, .campaign-overview { grid-template-columns: minmax(0, 1fr); }
-  .campaign-execution { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-  .campaign-execution p { grid-row: 3; }
-  .campaign-execution .button { grid-area: 1 / 2 / 4; }
+  .activity-layout { grid-template-columns: minmax(0, 1fr); }
   .activity-controls { grid-template-columns: minmax(0, 1fr) minmax(120px, .6fr); }
   .chat-start { gap: 20px; padding: 3px; }
 }
@@ -302,8 +312,7 @@ td strong { color: var(--ink); }
   .campaign-planner .field input { width: 100%; }
   .campaign-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .campaign-metric.tier-metric { grid-column: 1 / -1; border-top: 1px solid var(--line); border-left: 0; }
-  .campaign-execution { grid-template-columns: minmax(0, 1fr); }
-  .campaign-execution p, .campaign-execution .button { grid-area: auto; }
+  .workflow-grid { grid-template-columns: minmax(0, 1fr); }
   .delivery-list summary { grid-template-columns: 32px minmax(0, 1fr) 17px; gap: 6px 9px; padding: 10px 12px; }
   .delivery-list time { grid-column: 2; }
   .delivery-list .pill { grid-column: 2; }

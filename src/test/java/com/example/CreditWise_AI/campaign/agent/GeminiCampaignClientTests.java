@@ -104,6 +104,27 @@ class GeminiCampaignClientTests {
     }
 
     @Test
+    void usesTheConfiguredChatBackupAndKeepsTheToolResponse() throws Exception {
+        HttpClient http = mock(HttpClient.class);
+        var unavailable = unavailable(Map.of("Retry-After", List.of("30")));
+        var backup = answer("""
+                {"candidates":[{"content":{"parts":[{"functionCall":{"name":"list_customer_birthdays","args":{"month":"next"}}}]}}]}
+                """);
+        when(http.send(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+                .thenReturn(unavailable).thenReturn(backup);
+        var client = new GeminiCampaignClient(json, "test-key", "gemini-primary", "gemini-backup", http);
+        var history = List.of(new GeminiCampaignClient.ChatMessage("user", "Who has a birthday next month?"));
+
+        var turn = client.replyToChat(history, LocalDate.of(2026, 12, 7));
+        assertEquals("list_customer_birthdays", turn.lookup().name());
+        assertEquals("next", turn.lookup().args().path("month").asText());
+        var requests = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(http, times(2)).send(requests.capture(), any());
+        assertEquals("/v1beta/models/gemini-primary:generateContent", requests.getAllValues().get(0).uri().getPath());
+        assertEquals("/v1beta/models/gemini-backup:generateContent", requests.getAllValues().get(1).uri().getPath());
+    }
+
+    @Test
     void generatesReusableEmailTemplatesWithoutCustomerData() throws Exception {
         HttpClient http = mock(HttpClient.class);
         String templates = json.writeValueAsString(Map.of(

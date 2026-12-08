@@ -7,8 +7,11 @@ const actionLabels = {
   check_birthdays: 'Check birthdays',
   check_spending: 'Check spending',
   run_campaign: 'Run campaign',
+  send_birthday_emails: 'Queue birthday emails',
+  send_vouchers: 'Issue vouchers and queue voucher emails',
   orchestrator: 'Gemini request',
 };
+const workflowNames = { EMAIL: 'Birthday Email Agent', VOUCHER: 'Voucher Agent', COMBINED: 'Combined campaign' };
 
 export default function AgentActivity() {
   const [data, setData] = useState(null);
@@ -38,7 +41,7 @@ export default function AgentActivity() {
   const attempts = [...new Map([...events].reverse().map((event) => [event.attemptId, event])).values()].reverse();
   const selected = attempts.find((event) => event.attemptId === attempt) || attempts[0];
   const timeline = selected ? events.filter((event) => event.attemptId === selected.attemptId).reverse() : [];
-  const statusTone = { FAILED: 'negative', RETRYABLE: 'warning', SUCCEEDED: 'positive', SKIPPED: 'neutral' };
+  const statusTone = { FAILED: 'negative', RETRYABLE: 'warning', FALLBACK: 'warning', SUCCEEDED: 'positive', SKIPPED: 'neutral' };
 
   return (
     <>
@@ -55,7 +58,7 @@ export default function AgentActivity() {
             <select value={selected.attemptId} onChange={(event) => setAttempt(event.target.value)}>
               {attempts.map((event) => (
                 <option key={event.attemptId} value={event.attemptId}>
-                  {event.campaignMonth} · {event.mode === 'GEMINI' ? 'Gemini' : 'Java'} · {new Date(event.recordedAt).toLocaleString()}
+                  {event.campaignMonth} · {workflowNames[event.workflow] || 'Combined campaign'} · {new Date(event.recordedAt).toLocaleString()}
                 </option>
               ))}
             </select>
@@ -66,8 +69,9 @@ export default function AgentActivity() {
         </aside>
         <section className="activity-panel" aria-labelledby="timeline-heading" aria-busy={loading}>
           <h2 id="timeline-heading">Execution timeline</h2>
+          {selected && <p className="timeline-context">{workflowNames[selected.workflow] || 'Combined campaign'} · {selected.mode === 'GEMINI' ? 'Gemini' : 'Java'}</p>}
           {timeline.length ? <ol className="activity-timeline">{timeline.map((event) => {
-            const Icon = event.outcome === 'SUCCEEDED' ? Check : ['FAILED', 'RETRYABLE'].includes(event.outcome) ? AlertCircle : Circle;
+            const Icon = event.outcome === 'SUCCEEDED' ? Check : ['FAILED', 'RETRYABLE', 'FALLBACK'].includes(event.outcome) ? AlertCircle : Circle;
             const tone = statusTone[event.outcome] || 'neutral';
             return <li key={event.id}>
               <span className={`timeline-icon ${tone}`} aria-hidden="true"><Icon size={15} /></span>

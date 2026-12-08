@@ -1,6 +1,8 @@
 package com.example.CreditWise_AI.campaign.agent;
 
+import com.example.CreditWise_AI.campaign.CampaignWorkflow;
 import com.example.CreditWise_AI.campaign.agent.GeminiCampaignClient.AgentFailure;
+import com.example.CreditWise_AI.campaign.agent.GeminiCampaignClient.GeminiUnavailable;
 import com.example.CreditWise_AI.campaign.service.CampaignPreviewService;
 import com.example.CreditWise_AI.campaign.service.CampaignRunService;
 import com.example.CreditWise_AI.campaign.service.CampaignRunService.Outcome;
@@ -36,10 +38,17 @@ public class CampaignAgent {
     }
 
     public Outcome run(YearMonth month) {
+        return run(month, CampaignWorkflow.COMBINED);
+    }
+
+    Outcome run(YearMonth month, CampaignWorkflow type) {
         campaigns.validateRunMonth(month);
-        var workflow = new Workflow(month);
+        var workflow = new Workflow(month, type, UUID.randomUUID().toString(), false);
         try {
             return workflow.execute();
+        } catch (GeminiUnavailable failure) {
+            workflow.record("orchestrator", "FALLBACK", "Gemini is unavailable. Continuing in Java with the built-in email template.");
+            return new Workflow(month, type, workflow.id, true).execute();
         } catch (AgentFailure failure) {
             workflow.record("orchestrator", "FAILED", failure.getMessage());
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, failure.getMessage());
@@ -48,24 +57,33 @@ public class CampaignAgent {
 
     private class Workflow {
         private final YearMonth month;
-        private final String id = UUID.randomUUID().toString();
+        private final CampaignWorkflow type;
+        private final String id;
+        private final boolean fallback;
         private final GeminiCampaignClient.Conversation conversation;
         private final String mode;
 
-        Workflow(YearMonth month) {
+        Workflow(YearMonth month, CampaignWorkflow type, String id, boolean fallback) {
             this.month = month;
-            conversation = gemini.configured() ? gemini.start(month) : null;
+            this.type = type;
+            this.id = id;
+            this.fallback = fallback;
+            conversation = fallback || !gemini.configured() ? null : type == CampaignWorkflow.COMBINED ? gemini.start(month) : gemini.start(month, type);
             mode = conversation == null ? "JAVA" : "GEMINI";
         }
 
         Outcome execute() {
             choose(EnumSet.of(CampaignTool.CHECK_STATUS));
-            var prior = campaigns.findRun(month);
-            boolean previouslyRun = prior.isPresent();
+            boolean previouslyRun = type == CampaignWorkflow.COMBINED ? campaigns.findRun(month).isPresent()
+                    : campaigns.lastWorkflowRun(month, type).isPresent();
             respond(CampaignTool.CHECK_STATUS, Map.of("status", previouslyRun ? "ready_to_refresh" : "pending"),
                     previouslyRun ? "A saved run exists. Recheck eligibility and add missing outputs." : "The month is ready to run.");
 
-            var remaining = EnumSet.of(CampaignTool.CHECK_BIRTHDAYS, CampaignTool.CHECK_SPENDING);
+            var remaining = switch (type) {
+                case EMAIL -> EnumSet.of(CampaignTool.CHECK_BIRTHDAYS);
+                case VOUCHER -> EnumSet.of(CampaignTool.CHECK_SPENDING);
+                case COMBINED -> EnumSet.of(CampaignTool.CHECK_BIRTHDAYS, CampaignTool.CHECK_SPENDING);
+            };
             var retried = EnumSet.noneOf(CampaignTool.class);
             while (!remaining.isEmpty()) {
                 CampaignTool tool = choose(remaining);
@@ -83,15 +101,23 @@ public class CampaignAgent {
                 }
             }
 
-            choose(EnumSet.of(CampaignTool.RUN_CAMPAIGN));
+            CampaignTool execute = switch (type) {
+                case EMAIL -> CampaignTool.SEND_BIRTHDAY_EMAILS;
+                case VOUCHER -> CampaignTool.SEND_VOUCHERS;
+                case COMBINED -> CampaignTool.RUN_CAMPAIGN;
+            };
+            choose(EnumSet.of(execute));
             Outcome result;
             try {
-                result = campaigns.run(month);
+                if (fallback) result = campaigns.runWithDefaultTemplates(month, type);
+                else result = type == CampaignWorkflow.COMBINED ? campaigns.run(month) : campaigns.run(month, type);
+            } catch (GeminiUnavailable failure) {
+                throw failure;
             } catch (RuntimeException failure) {
-                record(CampaignTool.RUN_CAMPAIGN.apiName, "FAILED", "The campaign could not be completed.");
+                record(execute.apiName, "FAILED", "The campaign could not be completed.");
                 throw failure;
             }
-            record(CampaignTool.RUN_CAMPAIGN.apiName, result.alreadyCompleted() ? "SKIPPED" : "SUCCEEDED",
+            record(execute.apiName, result.alreadyCompleted() ? "SKIPPED" : "SUCCEEDED",
                     "%d new birthday messages, %d new reward messages, %d new vouchers.".formatted(
                             result.birthdayEmailsAdded(), result.rewardEmailsAdded(), result.vouchersAdded()));
             return result;
@@ -112,7 +138,7 @@ public class CampaignAgent {
         }
 
         private CampaignTool choose(EnumSet<CampaignTool> allowed) {
-            return conversation == null ? allowed.iterator().next() : conversation.choose(allowed);
+            return conversation == null ? allowed.iterator().next() : conversation.choose(allowed.clone());
         }
 
         private void respond(CampaignTool tool, Map<String, ?> result, String detail) {
@@ -127,7 +153,8 @@ public class CampaignAgent {
         }
 
         private void record(String action, String outcome, String detail) {
-            activity.record(id, month, mode, action, outcome, detail);
+            if (type == CampaignWorkflow.COMBINED) activity.record(id, month, mode, action, outcome, detail);
+            else activity.record(id, month, mode, action, outcome, detail, type);
         }
     }
 

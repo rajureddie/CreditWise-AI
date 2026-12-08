@@ -1,5 +1,6 @@
 package com.example.CreditWise_AI.campaign.agent;
 
+import com.example.CreditWise_AI.campaign.CampaignWorkflow;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -12,13 +13,15 @@ import java.time.YearMonth;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
-import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -28,6 +31,7 @@ import tools.jackson.databind.node.ArrayNode;
 
 @Component
 public class GeminiCampaignClient {
+    private static final Logger LOGGER = LoggerFactory.getLogger(GeminiCampaignClient.class);
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{\\{([^{}]+)}}");
     private static final int UNAVAILABLE = 503;
     private static final int MAX_UNAVAILABLE_RETRIES = 2;
@@ -36,21 +40,33 @@ public class GeminiCampaignClient {
     private final HttpClient http;
     private final String apiKey;
     private final String model;
+    private final String chatFallbackModel;
 
     @Autowired
     GeminiCampaignClient(ObjectMapper json, @Value("${creditwise.gemini.api-key}") String apiKey,
-                         @Value("${creditwise.gemini.model}") String model) {
-        this(json, apiKey, model, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build());
+                         @Value("${creditwise.gemini.model}") String model,
+                         @Value("${creditwise.gemini.chat-fallback-model:}") String chatFallbackModel) {
+        this(json, apiKey, model, chatFallbackModel, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build());
     }
 
     GeminiCampaignClient(ObjectMapper json, String apiKey, String model, HttpClient http) {
+        this(json, apiKey, model, "", http);
+    }
+
+    GeminiCampaignClient(ObjectMapper json, String apiKey, String model, String chatFallbackModel, HttpClient http) {
         this.json = json;
         this.http = http;
         this.apiKey = apiKey.strip();
-        this.model = model.strip();
-        if (!this.model.matches("gemini-[a-z0-9][a-z0-9.-]{0,95}")) {
-            throw new IllegalArgumentException("GEMINI_MODEL must contain a Gemini model ID.");
+        this.model = validateModel(model.strip(), "GEMINI_MODEL");
+        String backup = chatFallbackModel.strip();
+        this.chatFallbackModel = backup.isEmpty() || this.model.equals(backup) ? "" : validateModel(backup, "GEMINI_CHAT_FALLBACK_MODEL");
+    }
+
+    private static String validateModel(String model, String variable) {
+        if (!model.matches("gemini-[a-z0-9][a-z0-9.-]{0,95}")) {
+            throw new IllegalArgumentException(variable + " must contain a Gemini model ID.");
         }
+        return model;
     }
 
     public boolean configured() {
@@ -82,7 +98,7 @@ public class GeminiCampaignClient {
                 "contents", contents,
                 "tools", List.of(Map.of("functionDeclarations", chatTools())),
                 "generationConfig", Map.of("maxOutputTokens", 1536));
-        var parts = send(request).path("candidates").path(0).path("content").path("parts");
+        var parts = sendChat(request).path("candidates").path(0).path("content").path("parts");
         ChatLookup lookup = null;
         var reply = new StringBuilder();
         for (JsonNode part : parts) {
@@ -104,6 +120,16 @@ public class GeminiCampaignClient {
             throw new AgentFailure("Gemini returned no chat reply. Try rephrasing your message.");
         }
         return new ChatTurn(reply.toString().strip(), null);
+    }
+
+    private JsonNode sendChat(Map<String, ?> request) {
+        try {
+            return send(request);
+        } catch (GeminiUnavailable unavailable) {
+            if (chatFallbackModel.isEmpty()) throw unavailable;
+            LOGGER.info("Gemini Chat model {} is unavailable. Trying {}.", model, chatFallbackModel);
+            return send(request, chatFallbackModel, 0);
+        }
     }
 
     private List<Map<String, Object>> chatTools() {
@@ -157,6 +183,26 @@ public class GeminiCampaignClient {
                 Keep subjects at most 160 characters and each body at most 2000 characters.
                 Do not include markdown or any customer-specific information.
                 """;
+        JsonNode templates = generateTemplateJson(prompt);
+        return new EmailTemplates(
+                parseTemplate(templates.path("birthday"), Set.of("name"), "birthday"),
+                parseTemplate(templates.path("reward"), Set.of("name", "voucherCode", "expiryDate"), "reward"));
+    }
+
+    public EmailTemplate generateWorkflowTemplate(CampaignWorkflow workflow) {
+        boolean birthday = workflow == CampaignWorkflow.EMAIL;
+        String instruction = birthday ? "Write a birthday greeting. The body must contain {{name}}."
+                : "Write a notification for a ₹500 demo voucher. The body must contain {{name}}, {{voucherCode}}, and {{expiryDate}}.";
+        String prompt = instruction + "\n" + """
+                Return a JSON object with subject and body. Use a plain-text subject of up to 160 characters
+                and body of up to 2000 characters. Use only the specified placeholders. Do not invent offers,
+                links, financial advice, or customer-specific information.
+                """;
+        return parseTemplate(generateTemplateJson(prompt), birthday ? Set.of("name") : Set.of("name", "voucherCode", "expiryDate"),
+                birthday ? "birthday" : "reward");
+    }
+
+    private JsonNode generateTemplateJson(String prompt) {
         var request = Map.of(
                 "contents", List.of(Map.of("role", "user", "parts", List.of(Map.of("text", prompt)))),
                 "generationConfig", Map.of("responseMimeType", "application/json"));
@@ -171,15 +217,11 @@ public class GeminiCampaignClient {
         if (generated.isBlank()) {
             throw new AgentFailure("Gemini returned no email templates.");
         }
-        JsonNode templates;
         try {
-            templates = json.readTree(generated);
+            return json.readTree(generated);
         } catch (tools.jackson.core.JacksonException exception) {
             throw new AgentFailure("Gemini returned invalid email template JSON.");
         }
-        return new EmailTemplates(
-                parseTemplate(templates.path("birthday"), Set.of("name"), "birthday"),
-                parseTemplate(templates.path("reward"), Set.of("name", "voucherCode", "expiryDate"), "reward"));
     }
 
     private EmailTemplate parseTemplate(JsonNode template, Set<String> required, String kind) {
@@ -208,25 +250,39 @@ public class GeminiCampaignClient {
     }
 
     Conversation start(YearMonth month) {
-        return new Conversation(month);
+        return start(month, CampaignWorkflow.COMBINED);
+    }
+
+    Conversation start(YearMonth month, CampaignWorkflow workflow) {
+        return new Conversation(month, workflow);
     }
 
     class Conversation {
         private final ArrayNode contents = json.createArrayNode();
+        private final Set<CampaignTool> tools;
         private String callId;
 
-        Conversation(YearMonth month) {
+        Conversation(YearMonth month, CampaignWorkflow workflow) {
+            tools = switch (workflow) {
+                case EMAIL -> EnumSet.of(CampaignTool.CHECK_STATUS, CampaignTool.CHECK_BIRTHDAYS, CampaignTool.SEND_BIRTHDAY_EMAILS);
+                case VOUCHER -> EnumSet.of(CampaignTool.CHECK_STATUS, CampaignTool.CHECK_SPENDING, CampaignTool.SEND_VOUCHERS);
+                case COMBINED -> EnumSet.of(CampaignTool.CHECK_STATUS, CampaignTool.CHECK_BIRTHDAYS, CampaignTool.CHECK_SPENDING, CampaignTool.RUN_CAMPAIGN);
+            };
+            String steps = switch (workflow) {
+                case EMAIL -> "You are the birthday email agent. Check campaign status, check birthdays, then request sending birthday emails.";
+                case VOUCHER -> "You are the voucher agent. Check campaign status, check prior-month spending, then request sending vouchers.";
+                case COMBINED -> "Check the campaign first. Choose the order of the birthday and spending checks, then request the campaign run.";
+            };
             contents.addObject().put("role", "user").putArray("parts").addObject().put("text",
-                    "Coordinate the authorized CreditWise campaign for " + month + ". "
-                    + "Request one available tool per turn with no arguments. Check the campaign first. "
-                    + "Choose the order of the birthday and spending checks. A transient check failure can be retried once. "
-                    + "Request the campaign run after both checks complete, including when a prior run exists. "
+                    "Coordinate the authorized CreditWise campaign for " + month + ". " + steps + " "
+                    + "Request one available tool per turn with no arguments. A transient check failure can be retried once. "
+                    + "Complete the authorized workflow even if a prior run exists. "
                     + "The Java service applies the campaign rules and prevents duplicates.");
         }
 
         CampaignTool choose(Set<CampaignTool> allowed) {
             var names = allowed.stream().map(tool -> tool.apiName).toList();
-            var declarations = Arrays.stream(CampaignTool.values())
+            var declarations = tools.stream()
                     .map(tool -> Map.of("name", tool.apiName, "description", tool.description)).toList();
             var request = Map.of("contents", contents, "tools", List.of(Map.of("functionDeclarations", declarations)),
                     "toolConfig", Map.of("functionCallingConfig", Map.of("mode", "ANY", "allowedFunctionNames", names)));
@@ -267,15 +323,19 @@ public class GeminiCampaignClient {
     }
 
     private JsonNode send(Map<String, ?> body) {
+        return send(body, model, MAX_UNAVAILABLE_RETRIES);
+    }
+
+    private JsonNode send(Map<String, ?> body, String selectedModel, int maxRetries) {
         try {
             var request = HttpRequest.newBuilder(
-                            URI.create("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent"))
+                            URI.create("https://generativelanguage.googleapis.com/v1beta/models/" + selectedModel + ":generateContent"))
                     .timeout(Duration.ofSeconds(18))
                     .header("Content-Type", "application/json")
                     .header("x-goog-api-key", apiKey)
                     .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)))
                     .build();
-            var response = sendWithRetry(request);
+            var response = sendWithRetry(request, maxRetries);
             if (response.statusCode() != 200) {
                 throw new AgentFailure("Gemini returned HTTP " + response.statusCode() + ".");
             }
@@ -288,14 +348,14 @@ public class GeminiCampaignClient {
         }
     }
 
-    private HttpResponse<String> sendWithRetry(HttpRequest request) throws IOException, InterruptedException {
+    private HttpResponse<String> sendWithRetry(HttpRequest request, int maxRetries) throws IOException, InterruptedException {
         long backoffMillis = 500;
         for (int attempt = 0; ; attempt++) {
             var response = http.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() != UNAVAILABLE) {
                 return response;
             }
-            if (attempt == MAX_UNAVAILABLE_RETRIES) {
+            if (attempt == maxRetries) {
                 throw new GeminiUnavailable();
             }
             Duration delay = Duration.ofMillis(backoffMillis + ThreadLocalRandom.current().nextLong(150));

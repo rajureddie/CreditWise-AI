@@ -83,7 +83,7 @@ Run `mvn test` from the project root. In `frontend`, run `npm.cmd run build`.
 
 ## Run a monthly campaign
 
-Spring Boot runs the campaign at 9:00 a.m. Asia/Kolkata on the first of each month while the application is running. Configure the schedule using `creditwise.campaign.cron` and `creditwise.campaign.zone`. To run a missed month, preview that month and choose **Run campaign**. After adding customers or transactions, preview the same month and choose **Rerun campaign**. The application refreshes spending tiers and adds any newly eligible emails or vouchers once per customer and month. Campaign history shows cumulative counts. The rerun confirmation shows additions from that attempt.
+Spring Boot schedules the Birthday Email Agent and Voucher Agent at 9:00 a.m. Asia/Kolkata on the first of each month while the application is running. Configure the schedule using `creditwise.campaign.cron` and `creditwise.campaign.zone`. On **Campaigns**, preview a month, then review and confirm **Send birthday emails** or **Send vouchers** independently. After adding customers or transactions, preview the same month and rerun the relevant agent. Each review shows expected additions and the delivery mode. **Run history** lists each agent run and the cumulative totals by month.
 
 Each high-tier customer receives one ₹500 demo voucher per campaign. Vouchers expire at the start of the next month in the campaign time zone. The **Vouchers** page shows active, redeemed, and expired records. A voucher can be redeemed once.
 
@@ -95,10 +95,12 @@ Set `GEMINI_API_KEY` in the backend process environment before starting the JAR.
 
 Gemini receives the campaign month and aggregate counts. It requests one approved Java tool at a time. It can choose the order of the birthday and spending checks, and each temporary database check failure can be retried once. The final tool runs the same Java transaction used for voucher issuance and email queuing. With a key configured, Gemini also drafts reusable birthday and reward email templates without customer details; Java inserts the customer's name and voucher data locally. When the key is unset, Java selects the tools locally and uses built-in email templates.
 
-Open **Agent activity** to see the latest 100 tool outcomes, grouped by campaign attempt. The page shows whether Java or Gemini chose the tools. If Gemini returns an error, the workflow reports it in the timeline. You can retry the month after resolving the error.
+Open **Agent activity** to see the latest 100 tool outcomes, grouped by campaign attempt. The page shows whether Java or Gemini chose the tools. If Gemini remains unavailable after a 503, the authorized campaign continues through Java using built-in email templates and records the fallback in the timeline. Other Gemini errors appear in the timeline so you can resolve them and retry the month.
 
 ## Use Chat
 
 Open **Chat** in the sidebar to ask general questions or look up CreditWise birthdays, campaign summaries, and customer spending. Try “Who has a birthday next month?” or “What was the spending tier for CW-1001 in the February 2026 campaign?” The backend uses the same `GEMINI_API_KEY` and model as the campaign agent. Gemini receives the current message and up to seven recent exchanges. CreditWise runs the read-only lookups and shows result tables locally. Use **New chat** to clear the conversation.
+
+Set `GEMINI_CHAT_FALLBACK_MODEL` in `.env` to use a second Gemini model for Chat when the primary model remains unavailable after a 503.
 
 Ask Chat to run or rerun a campaign, add a single customer, or add or update a transaction. Review the details and select **Confirm** or **Cancel**. Campaign reviews show the current estimate and whether email delivery uses live Gmail or test mode. Transaction updates use the existing transaction reference and show the previous and proposed values. Reviews expire after ten minutes.

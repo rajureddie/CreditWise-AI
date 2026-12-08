@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowRight, CalendarDays, ChevronLeft, ChevronRight, Gift, Mail, Play } from 'lucide-react';
-import { campaignHistory, listCampaignOutput, previewCampaign, runCampaign } from './api';
+import { ArrowDown, ArrowRight, CalendarDays, ChevronLeft, ChevronRight, Gift, Mail } from 'lucide-react';
+import { campaignHistory, campaignWorkflowHistory, campaignWorkflowPreview, previewCampaign, runCampaignWorkflow } from './api';
 import Modal from './Modal';
 import { formatInr } from './Transactions';
 
@@ -18,6 +18,36 @@ const tiers = [
   { key: 'mid', name: 'Mid' },
   { key: 'high', name: 'High' },
 ];
+
+const agents = {
+  EMAIL: { name: 'Birthday Email Agent', action: 'Send birthday emails', Icon: Mail },
+  VOUCHER: { name: 'Voucher Agent', action: 'Send vouchers', Icon: Gift },
+};
+
+function WorkflowCard({ type, preview, canRun, running, onReview, onRun }) {
+  const { name, action, Icon } = agents[type];
+  return (
+    <section className="workflow-card" aria-label={name}>
+      <header><span className="workflow-icon"><Icon size={20} strokeWidth={1.65} aria-hidden="true" /></span>
+        <div><h2>{action}</h2><p>{name}</p></div>
+      </header>
+      {preview ? <>
+        <dl className="workflow-stats">
+          {type === 'VOUCHER' && <div><dt>New vouchers</dt><dd>{preview.vouchers}</dd></div>}
+          <div><dt>{type === 'EMAIL' ? 'New birthday emails' : 'New voucher emails'}</dt><dd>{preview.emails}</dd></div>
+        </dl>
+        <p className="workflow-status">{preview.lastRun
+          ? `Last run ${shortDate.format(new Date(preview.lastRun.completedAt))}` : 'No separate runs this month'}</p>
+        <footer><button type="button" className="utility-link" onClick={onReview}>Review recipients <ArrowRight size={14} aria-hidden="true" /></button>
+          {canRun && <button type="button" className="button primary" disabled={running} onClick={onRun}>
+            {preview.lastRun ? 'Rerun agent' : action}
+          </button>}
+        </footer>
+      </> : <p className="workflow-status">{type === 'EMAIL' ? 'Birthday greetings for customers who opted in.' :
+        '₹500 demo vouchers and their separate reward emails.'}</p>}
+    </section>
+  );
+}
 
 function ReviewSummary({ result }) {
   return (
@@ -59,20 +89,23 @@ export default function Campaigns() {
   const [error, setError] = useState('');
   const [runError, setRunError] = useState('');
   const [running, setRunning] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  const [confirming, setConfirming] = useState(null);
   const [outcome, setOutcome] = useState(null);
   const [history, setHistory] = useState(null);
   const [historyError, setHistoryError] = useState('');
-  const [mailMode, setMailMode] = useState(null);
+  const [workflowData, setWorkflowData] = useState(null);
+  const [workflowHistory, setWorkflowHistory] = useState(null);
+  const [workflowHistoryError, setWorkflowHistoryError] = useState('');
   const activeRequest = useRef(null);
+  const recipientTable = useRef(null);
   useEffect(() => () => activeRequest.current?.abort(), []);
   useEffect(() => {
     const controller = new AbortController();
     campaignHistory(controller.signal).then(setHistory).catch((failure) => {
       if (!controller.signal.aborted) setHistoryError(failure.message);
     });
-    listCampaignOutput('inbox', 0, controller.signal).then(({ deliveryMode }) => setMailMode(deliveryMode)).catch(() => {
-      if (!controller.signal.aborted) setMailMode('unavailable');
+    campaignWorkflowHistory(controller.signal).then(setWorkflowHistory).catch((failure) => {
+      if (!controller.signal.aborted) setWorkflowHistoryError(failure.message);
     });
     return () => controller.abort();
   }, []);
@@ -88,10 +121,13 @@ export default function Campaigns() {
     setOutcome(null);
     setRunError('');
     setResult(null);
+    setWorkflowData(null);
     try {
-      const data = await previewCampaign(selectedMonth, controller.signal);
+      const [data, workflows] = await Promise.all([previewCampaign(selectedMonth, controller.signal),
+        campaignWorkflowPreview(selectedMonth, controller.signal)]);
       if (!controller.signal.aborted) {
         setResult(data);
+        setWorkflowData(workflows);
         setPage(0);
         setFilter('all');
       }
@@ -104,17 +140,22 @@ export default function Campaigns() {
 
   async function runSelectedMonth() {
     const selectedMonth = result.campaignMonth;
+    const type = confirming;
     setRunning(true);
     setOutcome(null);
     setRunError('');
     try {
-      const response = await runCampaign(selectedMonth);
-      setOutcome(response);
+      const response = await runCampaignWorkflow(selectedMonth, type);
+      setOutcome({ ...response, type });
       setHistory((previous) => [response.run, ...(previous || []).filter((run) => run.campaignMonth !== response.run.campaignMonth)]
         .sort((first, second) => second.campaignMonth.localeCompare(first.campaignMonth)));
       setHistoryError('');
       try {
-        setResult(await previewCampaign(selectedMonth));
+        const [preview, workflows, runs] = await Promise.all([previewCampaign(selectedMonth), campaignWorkflowPreview(selectedMonth), campaignWorkflowHistory()]);
+        setResult(preview);
+        setWorkflowData(workflows);
+        setWorkflowHistory(runs);
+        setWorkflowHistoryError('');
         setPage(0);
       } catch (failure) {
         setError(failure.message);
@@ -123,21 +164,32 @@ export default function Campaigns() {
       setRunError(failure.message);
     } finally {
       setRunning(false);
-      setConfirming(false);
+      setConfirming(null);
     }
   }
+
+  const workflows = workflowData?.workflows || [];
+  const recipientReview = workflows.find((item) => item.workflow === filter);
+  const recipientByReference = new Map(recipientReview?.recipients.map((item) => [item.customerReference, item]));
 
   const rows = result?.customers.filter((customer) => {
     if (filter === 'birthday') return customer.birthdayEmailEligible;
     if (filter === 'rewards') return customer.rewardCandidate;
     return true;
   }) || [];
+  if (recipientReview) {
+    const ready = ({ customerReference }) => {
+      const recipient = recipientByReference.get(customerReference);
+      return Number(Boolean(recipient?.sendsEmail || recipient?.issuesVoucher));
+    };
+    rows.sort((left, right) => ready(right) - ready(left));
+  }
   const previousRun = history?.find((run) => run.campaignMonth === month);
   const latestRun = history?.[0];
-  const future = month > currentMonth;
-  const runLabel = previousRun ? 'Rerun campaign' : 'Run campaign';
-  const deliveryLabel = mailMode === 'GMAIL' ? 'Live Gmail' : mailMode === 'TEST' ? 'Test mode' :
-    mailMode === null ? 'Checking delivery mode…' : 'Delivery mode unavailable';
+  const future = workflowData ? !workflowData.canRun : month > currentMonth;
+  const mailMode = workflowData?.deliveryMode;
+  const confirmation = workflows.find((item) => item.workflow === confirming);
+  const deliveryLabel = mailMode === 'GMAIL' ? 'Live Gmail' : 'Test mode';
 
   return (
     <>
@@ -149,8 +201,21 @@ export default function Campaigns() {
         </div>
       </header>
       {view === 'history' ? (
-        <section className="directory" aria-label="Campaign run history">
-          <div className="directory-header"><h2>Completed campaigns</h2></div>
+        <>
+          <section className="directory workflow-history" aria-label="Separate agent runs">
+            <div className="directory-header"><h2>Agent runs</h2><a className="utility-link" href="#agent">View agent activity</a></div>
+            <div className="table-scroll"><table>
+              <thead><tr><th scope="col">Month</th><th scope="col">Agent</th><th scope="col">Completed</th>
+                <th scope="col">Emails queued</th><th scope="col">Vouchers issued</th></tr></thead>
+              <tbody>{workflowHistory?.map((run) => <tr key={run.id}><td>{monthName(run.campaignMonth)}</td>
+                <td><strong>{agents[run.workflow]?.name}</strong></td><td>{new Date(run.completedAt).toLocaleString('en-IN')}</td>
+                <td>{run.birthdayEmails + run.rewardEmails}</td><td>{run.workflow === 'EMAIL' ? '—' : run.vouchers}</td></tr>)}
+                {!workflowHistory?.length && <tr><td colSpan="5" className="empty-state">{workflowHistoryError ||
+                  (workflowHistory === null ? 'Loading agent runs…' : 'No separate agent runs yet.')}</td></tr>}</tbody>
+            </table></div>
+          </section>
+          <section className="directory" aria-label="Campaign run history">
+          <div className="directory-header"><h2>Monthly totals</h2></div>
           <div className="table-scroll"><table>
             <thead><tr><th scope="col">Campaign</th><th scope="col">Last run</th><th scope="col">Customers</th>
               <th scope="col">Birthday emails queued</th><th scope="col">Reward emails queued</th><th scope="col">Vouchers</th>
@@ -164,7 +229,8 @@ export default function Campaigns() {
             ))}{!history?.length && <tr><td colSpan="7" className="empty-state">{historyError ||
               (history === null ? 'Loading campaign history…' : 'No campaigns have completed yet.')}</td></tr>}</tbody>
           </table></div>
-        </section>
+          </section>
+        </>
       ) : <>
         <form className="campaign-planner" onSubmit={(event) => { event.preventDefault(); loadPreview(month); }}>
           <div className="campaign-planner-title">
@@ -176,7 +242,7 @@ export default function Campaigns() {
           <div className="campaign-planner-controls">
             <label className="field"><span>Campaign month</span><input type="month" min="1000-02" max="9999-12" required value={month}
               onChange={(event) => {
-                setMonth(event.target.value); setResult(null); setError(''); setOutcome(null); setRunError('');
+                setMonth(event.target.value); setResult(null); setWorkflowData(null); setError(''); setOutcome(null); setRunError('');
               }} disabled={busy || running} /></label>
             <button className="button campaign-preview-button" type="submit" disabled={busy || running}>
               {busy ? 'Calculating…' : 'Preview eligibility'} <ArrowDown size={16} aria-hidden="true" />
@@ -184,31 +250,29 @@ export default function Campaigns() {
           </div>
         </form>
         {error && <p className="notice notice-error" role="alert">{error}</p>}
+        <div className="workflow-header"><h2>Campaign agents</h2>{mailMode && <span className="delivery-mode">
+          <i className={mailMode === 'GMAIL' ? 'live' : ''} aria-hidden="true" />{deliveryLabel}</span>}</div>
+        <div className="workflow-grid">
+          {Object.keys(agents).map((type) => <WorkflowCard key={type} type={type}
+            preview={workflows.find((item) => item.workflow === type)} canRun={workflowData?.canRun} running={running}
+            onReview={() => { setFilter(type); setPage(0); recipientTable.current?.scrollIntoView({ block: 'start' }); }}
+            onRun={() => setConfirming(type)} />)}
+        </div>
         {result && <>
-          <div className="campaign-overview">
-            <ReviewSummary result={result} />
-            <section className="campaign-execution" aria-labelledby="campaign-execution-title">
-              <h2 id="campaign-execution-title">{future ? 'Campaign execution' : runLabel}</h2>
-              <span className="delivery-mode"><i className={mailMode === 'GMAIL' ? 'live' : ''} aria-hidden="true" />{deliveryLabel}</span>
-              <p>{future ? 'You can run this campaign when its month begins.' : previousRun
-                ? 'Queue newly eligible emails and issue any missing vouchers.'
-                : 'Queue eligible emails and issue demo vouchers for this month.'}</p>
-              {!future && <button className="button primary" type="button" onClick={() => setConfirming(true)} disabled={running}>
-                <Play size={15} aria-hidden="true" /> {running ? 'Running…' : runLabel}
-              </button>}
-            </section>
-          </div>
           {runError && <div className="notice notice-error" role="alert">{runError} <a href="#agent" className="text-link">Agent activity</a></div>}
           {outcome && <div className="notice notice-success" role="status">
-            <span>{outcome.alreadyCompleted ? 'Campaign rechecked. No new emails or vouchers were needed.' :
-              `${outcome.rerun ? 'Rerun complete.' : 'Campaign complete.'} Queued ${outcome.birthdayEmailsAdded} birthday and ${outcome.rewardEmailsAdded} reward emails. Issued ${outcome.vouchersAdded} demo vouchers.`}</span>
-            <a href="#inbox" className="text-link">Email history</a>
+            <span>{outcome.type === 'EMAIL' ? `Birthday Email Agent queued ${outcome.birthdayEmailsAdded} birthday email${outcome.birthdayEmailsAdded === 1 ? '' : 's'}.` :
+              `Voucher Agent issued ${outcome.vouchersAdded} demo voucher${outcome.vouchersAdded === 1 ? '' : 's'} and queued ${outcome.rewardEmailsAdded} voucher email${outcome.rewardEmailsAdded === 1 ? '' : 's'}.`}</span>
+            <a href={outcome.type === 'EMAIL' ? '#inbox' : '#vouchers'} className="text-link">{outcome.type === 'EMAIL' ? 'Email history' : 'Vouchers'}</a>
           </div>}
-          <section className="directory" aria-label="Customer campaign results">
-            <div className="directory-header"><h2>Customer eligibility</h2>
+          <ReviewSummary result={result} />
+          <section className="directory" aria-label="Customer campaign results" ref={recipientTable}>
+            <div className="directory-header"><h2>{filter === 'EMAIL' ? 'Birthday email review' :
+              filter === 'VOUCHER' ? 'Voucher review' : 'Customer eligibility'}</h2>
               <label className="row-filter">Show<select value={filter} onChange={(event) => { setFilter(event.target.value); setPage(0); }}>
                 <option value="all">All customers</option><option value="birthday">Birthday email recipients</option>
-                <option value="rewards">Voucher candidates</option>
+                <option value="rewards">Voucher candidates</option><option value="EMAIL">Email Agent review</option>
+                <option value="VOUCHER">Voucher Agent review</option>
               </select></label>
             </div>
             <div className="table-scroll"><table>
@@ -220,8 +284,11 @@ export default function Campaigns() {
                   <td className="numeric">{formatInr.format(customer.spending)}</td>
                   <td><span className={`pill ${customer.tier === 'HIGH' ? 'positive' : customer.tier === 'MID' ? 'rewards' : 'neutral'}`}>
                     {customer.tier.toLowerCase()}</span></td>
-                  <td>{customer.birthdayEmailEligible ? 'Eligible' : customer.birthdayMatch ? 'Email disabled' : '—'}</td>
-                  <td>{customer.rewardCandidate ? <><strong>Candidate</strong><span className="person-email">
+                  <td>{filter === 'EMAIL' ? recipientByReference.get(customer.customerReference)?.emailStatus :
+                    customer.birthdayEmailEligible ? 'Eligible' : customer.birthdayMatch ? 'Email disabled' : '—'}</td>
+                  <td>{filter === 'VOUCHER' ? <><strong>{recipientByReference.get(customer.customerReference)?.voucherStatus}</strong>
+                    <span className="person-email">{recipientByReference.get(customer.customerReference)?.emailStatus}</span></> :
+                    customer.rewardCandidate ? <><strong>Candidate</strong><span className="person-email">
                     {customer.rewardEmailEnabled ? 'Reward email enabled' : 'Reward email disabled'}</span></> : '—'}</td>
                 </tr>
               ))}{!rows.length && <tr><td colSpan="5" className="empty-state">No customers match this view.</td></tr>}</tbody>
@@ -235,7 +302,7 @@ export default function Campaigns() {
         </>}
         {!busy && !result && !error && (latestRun ? (
           <section className="campaign-last" aria-labelledby="recent-title">
-            <div><h2 id="recent-title">Latest completed month</h2><strong>{monthName(latestRun.campaignMonth)}</strong></div>
+            <div><h2 id="recent-title">Latest campaign month with activity</h2><strong>{monthName(latestRun.campaignMonth)}</strong></div>
             <dl><div><dt>Emails queued</dt><dd>{latestRun.birthdayEmails + latestRun.rewardEmails}</dd></div>
               <div><dt>Vouchers issued</dt><dd>{latestRun.vouchers}</dd></div></dl>
             <button type="button" className="utility-link" onClick={() => setView('history')}>View run history <ArrowRight size={15} aria-hidden="true" /></button>
@@ -243,13 +310,17 @@ export default function Campaigns() {
         ) : <section className="campaign-intro" aria-label="Review before running">
           <h2>Review before running</h2><p>Preview the month to see birthday email recipients, spending tiers, and voucher candidates.</p>
         </section>)}
-        {confirming && <Modal title={`${runLabel} for ${monthName(result.campaignMonth)}?`}
+        {confirmation && <Modal title={`${agents[confirming].action} for ${monthName(result.campaignMonth)}?`}
           description="CreditWise will recalculate eligibility using the latest customer and transaction records."
-          close={() => setConfirming(false)} busy={running}>
-          <div className="modal-body"><p>{mailMode === 'GMAIL' ? 'Eligible emails will be queued for live Gmail delivery.' :
-            mailMode === 'TEST' ? 'Eligible emails will be simulated in test mode.' : 'Check Email history for the current delivery mode.'}</p></div>
-          <footer className="modal-footer"><button type="button" className="button" disabled={running} onClick={() => setConfirming(false)}>Cancel</button>
-            <button type="button" className="button primary" disabled={running} onClick={runSelectedMonth}>{running ? 'Running…' : runLabel}</button>
+          close={() => setConfirming(null)} busy={running}>
+          <div className="modal-body">
+            <p>{confirming === 'VOUCHER' ? `${confirmation.vouchers} new demo vouchers and ${confirmation.emails} voucher emails expected.` :
+              `${confirmation.emails} birthday emails expected.`} {mailMode === 'GMAIL' ? 'Email delivery uses live Gmail.' : 'Email delivery is simulated.'}</p>
+            <details className="workflow-sample"><summary>Sample email</summary><strong>{confirmation.sample.subject}</strong><p>{confirmation.sample.body}</p>
+              <small className="muted">The sample uses placeholders. The final wording may vary.</small></details>
+          </div>
+          <footer className="modal-footer"><button type="button" className="button" disabled={running} onClick={() => setConfirming(null)}>Cancel</button>
+            <button type="button" className="button primary" disabled={running} onClick={runSelectedMonth}>{running ? 'Running…' : agents[confirming].action}</button>
           </footer>
         </Modal>}
       </>}

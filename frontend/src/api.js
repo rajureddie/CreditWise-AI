@@ -66,8 +66,16 @@ export function campaignHistory(signal) {
   return request('/api/campaigns/runs', { signal });
 }
 
-export function runCampaign(month) {
-  return request(`/api/campaigns/runs?${new URLSearchParams({ month })}`, { method: 'POST' });
+export function campaignWorkflowPreview(month, signal) {
+  return request(`/api/campaigns/workflows/preview?${new URLSearchParams({ month })}`, { signal });
+}
+
+export function campaignWorkflowHistory(signal) {
+  return request('/api/campaigns/workflows/runs', { signal });
+}
+
+export function runCampaignWorkflow(month, workflow) {
+  return request(`/api/campaigns/workflows/${workflow}/runs?${new URLSearchParams({ month })}`, { method: 'POST' });
 }
 
 export function listCampaignOutput(resource, page, signal) {

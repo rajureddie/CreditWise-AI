@@ -22,7 +22,7 @@ function MessageList({ rows, loading }) {
       <details>
         <summary>
           <span className="message-icon"><Mail size={17} strokeWidth={1.7} aria-hidden="true" /></span>
-          <span className="message-label"><strong>{row.subject}</strong><span>{row.recipient}</span></span>
+          <span className="message-label"><strong>{row.subject}</strong><span>{row.recipient} · {row.kind === 'BIRTHDAY' ? 'Birthday email' : 'Voucher email'}</span></span>
           <time dateTime={row.campaignMonth}>{campaignMonth.format(new Date(`${row.campaignMonth}-01T00:00:00Z`))}</time>
           <span className={`pill ${tone}`}>{label}</span>
           <ChevronDown className="message-chevron" size={17} aria-hidden="true" />
