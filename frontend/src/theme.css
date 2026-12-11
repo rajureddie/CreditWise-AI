@@ -1,0 +1,152 @@
+:root {
+  color-scheme: light;
+  font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  font-synthesis: none;
+  --display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  --mono: 'Cascadia Mono', Consolas, monospace;
+  --ink: #20312b;
+  --text: #2d4337;
+  --muted: #57675f;
+  --paper: #f6f5ef;
+  --sidebar: #17362d;
+  --sidebar-ink: #faf8ec;
+  --sidebar-text: #e8eee5;
+  --sidebar-muted: #a9bdb0;
+  --sidebar-highlight: #d1dfaa;
+  --sidebar-line: #648072;
+  --nav-hover: #25483b;
+  --nav-active: #dbdfc5;
+  --nav-active-ink: #173a2d;
+  --topbar: #f6f5ef;
+  --surface: #fffefb;
+  --surface-solid: #eef0e8;
+  --surface-raised: #f2f4eb;
+  --surface-input: #fffefb;
+  --soft: #eeefe7;
+  --line: #dcded4;
+  --line-strong: #a9bbad;
+  --primary: #245c48;
+  --focus: #418366;
+  --accent: #245c48;
+  --accent-deep: #174432;
+  --accent-fill: #e6efe3;
+  --accent-border: #a3b9aa;
+  --accent-gradient: linear-gradient(112deg, #2a654e, #245c48);
+  --accent-shadow: #245c4833;
+  --switch-track: #68766d;
+  --switch-track-on: #245c48;
+  --switch-thumb-on: #fffefb;
+  --bubble: #f0f2e9;
+  --bubble-user: #dfeadf;
+  --success-ink: #245c44;
+  --success-fill: #e2f0e6;
+  --success-border: #b6d5c0;
+  --warning-ink: #785017;
+  --warning-fill: #f6ebd4;
+  --warning-border: #dbc38f;
+  --danger-ink: #81372c;
+  --danger-fill: #fbefeb;
+  --danger-border: #edccbf;
+  --blue-ink: #3f5c66;
+  --blue-fill: #e4ebed;
+  --rose-ink: #654e65;
+  --rose-fill: #eee6ef;
+  --shadow: 0 12px 32px #152e2914;
+  --backdrop: #17362d85;
+  --selection: #d5ead7;
+  --scroll-thumb: #718c7d;
+  --scroll-track: #e9ede4;
+  --gutter: clamp(20px, 3.5vw, 58px);
+  color: var(--ink);
+  background-color: var(--paper);
+}
+
+:root.forest-chat {
+  color-scheme: dark;
+  --ink: #f0f7ef;
+  --text: #d8e9df;
+  --muted: #b5cdc0;
+  --paper: #0d1d17;
+  --sidebar: #0c1d16f0;
+  --sidebar-ink: #f0f7ef;
+  --sidebar-text: #cbe1d6;
+  --sidebar-muted: #9dbdae;
+  --sidebar-highlight: #9fe9c7;
+  --sidebar-line: #addac34d;
+  --nav-hover: #7cdbb124;
+  --nav-active: #82dcb533;
+  --nav-active-ink: #c7f4de;
+  --topbar: #0f241cba;
+  --surface: #18382cbd;
+  --surface-solid: #132b22;
+  --surface-raised: #224a3ce6;
+  --surface-input: #112820;
+  --soft: #8fe3b916;
+  --line: #abe6ca3b;
+  --line-strong: #a7dec473;
+  --primary: #a4ebcc;
+  --focus: #83d9ae;
+  --accent: #267354;
+  --accent-deep: #195641;
+  --accent-fill: #83d9ae25;
+  --accent-border: #83d9ae70;
+  --accent-gradient: linear-gradient(112deg, #297758, #1d634b);
+  --accent-shadow: #7eddb23d;
+  --switch-track: #254438;
+  --switch-track-on: #a4ebcc;
+  --switch-thumb-on: #195641;
+  --bubble: #1c4233eb;
+  --bubble-user: #25543f;
+  --success-ink: #b2f0d1;
+  --success-fill: #265f4d7d;
+  --success-border: #72d4a65e;
+  --warning-ink: #f9d996;
+  --warning-fill: #7f5a2854;
+  --warning-border: #e4b76b6b;
+  --danger-ink: #ffc4d5;
+  --danger-fill: #843c5a53;
+  --danger-border: #f893bb61;
+  --blue-ink: #bbd5ff;
+  --blue-fill: #4764b143;
+  --rose-ink: #f4c1eb;
+  --rose-fill: #9c4b994a;
+  --shadow: 0 18px 45px #030b0867;
+  --backdrop: #06120db5;
+  --selection: #265941;
+  --scroll-thumb: #5f9b81;
+  --scroll-track: #122820;
+}
+
+.forest-chat body {
+  background:
+    radial-gradient(ellipse at 80% -16%, #397d645e, transparent 49%),
+    radial-gradient(ellipse at 100% 46%, #20745540, transparent 54%),
+    radial-gradient(ellipse at 28% 115%, #2a5b433d, transparent 51%), var(--paper);
+  background-attachment: fixed;
+}
+
+::selection { background: var(--selection); color: var(--ink); }
+* { scrollbar-color: var(--scroll-thumb) var(--scroll-track); }
+
+@keyframes ui-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes ui-glow {
+  0%, 100% { opacity: .55; }
+  50% { opacity: 1; }
+}
+
+@keyframes orb-float {
+  0%, 100% { transform: translateY(0) rotate(-9deg); }
+  50% { transform: translateY(-6px) rotate(-4deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    scroll-behavior: auto !important;
+    transition: none !important;
+  }
+}

@@ -94,18 +94,29 @@ export function agentActivity(signal) {
   return request('/api/campaigns/agent/activity', { signal });
 }
 
-export function sendChatMessage(messages, signal) {
+export function sendChatMessage(messages, signal, agenticMode, conversationId) {
   return request('/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messages }),
+    body: JSON.stringify({ messages, agenticMode, conversationId }),
     signal,
   });
 }
 
-export function confirmChatAction(id) {
+export function previewChatImport(resource, file, conversationId, signal) {
+  const body = new FormData();
+  body.append('file', file);
+  body.append('conversationId', conversationId);
+  return request(`/api/chat/imports/${resource}/preview`, { method: 'POST', body, signal });
+}
+
+export function clearChatConversation(id) {
+  return request(`/api/chat/conversations/${id}`, { method: 'DELETE' });
+}
+
+export function confirmChatAction(id, agents) {
   return request(`/api/chat/actions/${id}/confirm`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agents }),
   });
 }
 

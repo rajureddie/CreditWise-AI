@@ -13,8 +13,8 @@ import java.util.Map;
 import java.util.Set;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVRecord;
+import org.springframework.core.io.InputStreamSource;
 import org.springframework.http.HttpStatus;
-import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 public final class CsvUpload {
@@ -23,7 +23,7 @@ public final class CsvUpload {
 
     private CsvUpload() {}
 
-    public static List<Row> read(MultipartFile file, Set<String> required, Set<String> optional) {
+    public static List<Row> read(InputStreamSource file, Set<String> required, Set<String> optional) {
         var rows = new ArrayList<Row>();
         try (var reader = new BufferedReader(new InputStreamReader(file.getInputStream(), StandardCharsets.UTF_8.newDecoder()))) {
             reader.mark(1);

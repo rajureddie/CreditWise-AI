@@ -1,17 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowRight, CalendarDays, ChevronLeft, ChevronRight, Gift, Mail } from 'lucide-react';
 import { campaignHistory, campaignWorkflowHistory, campaignWorkflowPreview, previewCampaign, runCampaignWorkflow } from './api';
+import { campaignMonthName as monthName, currentCampaignMonth } from './campaignDates';
 import Modal from './Modal';
 import { formatInr } from './Transactions';
 
 const pageSize = 10;
-const prettyMonth = new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const shortDate = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
-const businessMonth = new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', timeZone: 'Asia/Kolkata' });
-
-function monthName(month) {
-  return prettyMonth.format(new Date(`${month}-01T00:00:00Z`));
-}
 
 const tiers = [
   { key: 'low', name: 'Low' },
@@ -78,8 +73,8 @@ function ReviewSummary({ result }) {
   );
 }
 
-export default function Campaigns() {
-  const currentMonth = businessMonth.format(new Date());
+export default function Campaigns({ agenticMode, onReviewInChat }) {
+  const currentMonth = currentCampaignMonth();
   const [month, setMonth] = useState(currentMonth);
   const [view, setView] = useState('plan');
   const [result, setResult] = useState(null);
@@ -206,7 +201,7 @@ export default function Campaigns() {
             <div className="directory-header"><h2>Agent runs</h2><a className="utility-link" href="#agent">View agent activity</a></div>
             <div className="table-scroll"><table>
               <thead><tr><th scope="col">Month</th><th scope="col">Agent</th><th scope="col">Completed</th>
-                <th scope="col">Emails queued</th><th scope="col">Vouchers issued</th></tr></thead>
+                <th scope="col">Email records</th><th scope="col">Vouchers issued</th></tr></thead>
               <tbody>{workflowHistory?.map((run) => <tr key={run.id}><td>{monthName(run.campaignMonth)}</td>
                 <td><strong>{agents[run.workflow]?.name}</strong></td><td>{new Date(run.completedAt).toLocaleString('en-IN')}</td>
                 <td>{run.birthdayEmails + run.rewardEmails}</td><td>{run.workflow === 'EMAIL' ? '—' : run.vouchers}</td></tr>)}
@@ -247,6 +242,8 @@ export default function Campaigns() {
             <button className="button campaign-preview-button" type="submit" disabled={busy || running}>
               {busy ? 'Calculating…' : 'Preview eligibility'} <ArrowDown size={16} aria-hidden="true" />
             </button>
+            {agenticMode && <button className="button primary" type="button" disabled={!month || future || busy || running}
+              onClick={() => onReviewInChat(month)}>Review full campaign in Chat</button>}
           </div>
         </form>
         {error && <p className="notice notice-error" role="alert">{error}</p>}

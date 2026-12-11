@@ -16,8 +16,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class CampaignPreviewService {
+    public static final BigDecimal VOUCHER_MINIMUM_NET_SPENDING = new BigDecimal("5000.00");
     private static final BigDecimal MID_MINIMUM = new BigDecimal("1000.00");
-    private static final BigDecimal HIGH_MINIMUM = new BigDecimal("5000.00");
 
     private final CustomerRepository customers;
     private final TransactionRepository transactions;
@@ -52,7 +52,7 @@ public class CampaignPreviewService {
     }
 
     private Tier tier(BigDecimal spending) {
-        if (spending.compareTo(HIGH_MINIMUM) >= 0) {
+        if (spending.compareTo(VOUCHER_MINIMUM_NET_SPENDING) >= 0) {
             return Tier.HIGH;
         }
         return spending.compareTo(MID_MINIMUM) >= 0 ? Tier.MID : Tier.LOW;

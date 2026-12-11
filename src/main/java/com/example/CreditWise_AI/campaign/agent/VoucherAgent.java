@@ -16,4 +16,8 @@ public class VoucherAgent {
     public Outcome run(YearMonth month) {
         return coordinator.run(month, CampaignWorkflow.VOUCHER);
     }
+
+    public Outcome runDemo(YearMonth month) {
+        return coordinator.runDemo(month, CampaignWorkflow.VOUCHER);
+    }
 }

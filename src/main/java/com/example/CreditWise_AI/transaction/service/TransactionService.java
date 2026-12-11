@@ -16,6 +16,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.LongPredicate;
+import org.springframework.core.io.InputStreamSource;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -113,6 +115,10 @@ public class TransactionService {
     }
 
     public Result importFile(MultipartFile file, boolean confirm) {
+        return importFile(file, confirm, row -> true);
+    }
+
+    public Result importFile(InputStreamSource file, boolean confirm, LongPredicate approved) {
         var parsed = CsvUpload.read(file, COLUMNS, Set.of()).stream().map(this::parse).toList();
         var valid = parsed.stream().filter(row -> row.reason().isEmpty()).toList();
         var customerReferences = valid.stream().map(Parsed::customerReference).distinct().toList();
@@ -125,15 +131,15 @@ public class TransactionService {
         var seen = new HashSet<String>();
         var rows = new ArrayList<Row>(parsed.size());
         for (Parsed entry : parsed) {
-            rows.add(evaluate(entry, matched, existing, seen, confirm));
+            rows.add(evaluate(entry, matched, existing, seen, confirm, approved));
         }
         int ready = count(rows, Status.READY);
         int added = count(rows, Status.ADDED);
         int duplicates = count(rows, Status.DUPLICATE);
-        return new Result(rows.size(), ready, added, duplicates, rows.size() - ready - added - duplicates, rows);
+        return new Result(rows.size(), ready, added, duplicates, count(rows, Status.INVALID), rows);
     }
 
-    private Row evaluate(Parsed entry, Map<String, Customer> matched, Set<String> existing, Set<String> seen, boolean confirm) {
+    private Row evaluate(Parsed entry, Map<String, Customer> matched, Set<String> existing, Set<String> seen, boolean confirm, LongPredicate approved) {
         if (!entry.reason().isEmpty()) {
             return entry.result(Status.INVALID, entry.reason());
         }
@@ -144,9 +150,13 @@ public class TransactionService {
         if (existing.contains(entry.reference())) {
             return entry.result(Status.DUPLICATE, "Transaction reference already exists.");
         }
-        if (!seen.add(entry.reference())) {
+        if (seen.contains(entry.reference())) {
             return entry.result(Status.DUPLICATE, "Transaction reference appears earlier in this file.");
         }
+        if (confirm && !approved.test(entry.number())) {
+            return entry.result(Status.SKIPPED, "This row was not ready when you reviewed the file.");
+        }
+        seen.add(entry.reference());
         if (!confirm) {
             return entry.result(Status.READY, "");
         }
@@ -222,7 +232,7 @@ public class TransactionService {
         return (int) rows.stream().filter(row -> row.status() == status).count();
     }
 
-    public enum Status { READY, ADDED, DUPLICATE, INVALID }
+    public enum Status { READY, ADDED, DUPLICATE, INVALID, SKIPPED }
 
     private static class DuplicateTransactionException extends ResponseStatusException {
         DuplicateTransactionException() {

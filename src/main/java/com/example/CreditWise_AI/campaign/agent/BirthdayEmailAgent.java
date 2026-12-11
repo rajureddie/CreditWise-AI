@@ -16,4 +16,8 @@ public class BirthdayEmailAgent {
     public Outcome run(YearMonth month) {
         return coordinator.run(month, CampaignWorkflow.EMAIL);
     }
+
+    public Outcome runDemo(YearMonth month) {
+        return coordinator.runDemo(month, CampaignWorkflow.EMAIL);
+    }
 }

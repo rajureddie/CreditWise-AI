@@ -91,16 +91,18 @@ Birthday greetings and reward notifications follow customer email preferences. A
 
 ## Enable Gemini orchestration
 
-Set `GEMINI_API_KEY` in the backend process environment before starting the JAR. Use `GEMINI_MODEL` to override the default model, `gemini-3.8-flash`.
+Set `GEMINI_API_KEY` in the backend process environment before starting the JAR. Use `GEMINI_MODEL` to override the default model, `gemini-3.8-flash`. The two campaign agents can use their own primary model through `GEMINI_CAMPAIGN_MODEL` and an optional second model through `GEMINI_CAMPAIGN_FALLBACK_MODEL`.
 
 Gemini receives the campaign month and aggregate counts. It requests one approved Java tool at a time. It can choose the order of the birthday and spending checks, and each temporary database check failure can be retried once. The final tool runs the same Java transaction used for voucher issuance and email queuing. With a key configured, Gemini also drafts reusable birthday and reward email templates without customer details; Java inserts the customer's name and voucher data locally. When the key is unset, Java selects the tools locally and uses built-in email templates.
 
-Open **Agent activity** to see the latest 100 tool outcomes, grouped by campaign attempt. The page shows whether Java or Gemini chose the tools. If Gemini remains unavailable after a 503, the authorized campaign continues through Java using built-in email templates and records the fallback in the timeline. Other Gemini errors appear in the timeline so you can resolve them and retry the month.
+Open **Agent activity** to see the latest 100 tool outcomes, grouped by campaign attempt. The page shows whether Java or Gemini chose the tools and identifies the model that completed the run. If Gemini remains unavailable after a 503, times out, or returns an unreadable response, CreditWise tries the configured second campaign model. Java with built-in email templates is the final fallback. Other Gemini errors appear in the timeline so you can resolve them and retry the month.
 
 ## Use Chat
 
-Open **Chat** in the sidebar to ask general questions or look up CreditWise birthdays, campaign summaries, and customer spending. Try “Who has a birthday next month?” or “What was the spending tier for CW-1001 in the February 2026 campaign?” The backend uses the same `GEMINI_API_KEY` and model as the campaign agent. Gemini receives the current message and up to seven recent exchanges. CreditWise runs the read-only lookups and shows result tables locally. Use **New chat** to clear the conversation.
+Open **Chat** in the sidebar to ask general questions or look up CreditWise birthdays, campaign summaries, and customer spending. Try “Who has a birthday next month?” or “What was the spending tier for CW-1001 in the February 2026 campaign?” Chat uses the backend `GEMINI_API_KEY` and `GEMINI_MODEL`. Gemini receives the current message and up to seven recent exchanges. CreditWise runs the read-only lookups and shows result tables locally. Use **New chat** to clear the conversation.
 
-Set `GEMINI_CHAT_FALLBACK_MODEL` in `.env` to use a second Gemini model for Chat when the primary model remains unavailable after a 503.
+Set `GEMINI_CHAT_FALLBACK_MODEL` in `.env` to use a second Gemini model for Chat if the primary model remains unavailable after a 503, times out, or returns an unreadable response.
 
 Ask Chat to run or rerun a campaign, add a single customer, or add or update a transaction. Review the details and select **Confirm** or **Cancel**. Campaign reviews show the current estimate and whether email delivery uses live Gmail or test mode. Transaction updates use the existing transaction reference and show the previous and proposed values. Reviews expire after ten minutes.
+
+Ask Chat to **review this month’s demo campaign** to coordinate the Birthday Email Agent and Voucher Agent against the connected database. Choose either agent or both before confirming. Demo voucher and email records are saved for the selected campaign month. The email records are marked simulated at creation and never enter the Gmail queue. If one agent needs attention, you can ask Chat to review a retry for that agent alone.

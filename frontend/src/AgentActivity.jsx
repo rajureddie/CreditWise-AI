@@ -64,7 +64,8 @@ export default function AgentActivity() {
             </select>
           </label>}
           {data && <dl><dt>Current orchestration</dt><dd>{data.configuration.geminiEnabled ? 'Gemini' : 'Java'}</dd>
-            {data.configuration.geminiEnabled && <><dt>Model</dt><dd className="reference">{data.configuration.model}</dd></>}
+            {data.configuration.geminiEnabled && <><dt>Primary model</dt><dd className="reference">{data.configuration.model}</dd>
+              {data.configuration.fallbackModel && <><dt>Backup model</dt><dd className="reference">{data.configuration.fallbackModel}</dd></>}</>}
           </dl>}
         </aside>
         <section className="activity-panel" aria-labelledby="timeline-heading" aria-busy={loading}>

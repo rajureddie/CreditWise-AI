@@ -4,18 +4,22 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
+import com.example.CreditWise_AI.campaign.CampaignWorkflow;
 import java.io.ByteArrayOutputStream;
 import java.net.http.HttpClient;
 import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.YearMonth;
 import java.time.LocalDate;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
@@ -49,14 +53,66 @@ class GeminiCampaignClientTests {
         assertEquals("model", request.at("/contents/1/role").asText());
         assertEquals("Give me a short example.", request.at("/contents/2/parts/0/text").asText());
         var tools = request.at("/tools/0/functionDeclarations");
-        assertEquals(7, tools.size());
-        assertEquals("list_customer_birthdays", tools.path(0).path("name").asText());
-        assertEquals("get_campaign_summary", tools.path(1).path("name").asText());
-        assertEquals("get_customer_spending", tools.path(2).path("name").asText());
-        assertEquals("review_campaign_run", tools.path(3).path("name").asText());
-        assertEquals("review_customer_add", tools.path(4).path("name").asText());
-        assertEquals("review_transaction_add", tools.path(5).path("name").asText());
-        assertEquals("review_transaction_update", tools.path(6).path("name").asText());
+        var names = new HashSet<String>();
+        tools.forEach(tool -> names.add(tool.path("name").asText()));
+        assertEquals(Set.of("list_customer_birthdays", "list_voucher_candidates", "get_campaign_summary",
+                "get_customer_spending", "review_campaign_run", "review_customer_add", "review_customer_update",
+                "review_transaction_add", "review_transaction_update", "review_voucher_redeem", "review_demo_campaign",
+                "search_customer_spending", "query_creditwise", "get_campaign_delivery_status"), names);
+        assertTrue(request.path("toolConfig").isMissingNode());
+    }
+
+    @Test
+    void continuesAnAgentTurnWithBothToolResultsAndTheModelSignature() throws Exception {
+        HttpClient http = mock(HttpClient.class);
+        var calls = answer("""
+                {"candidates":[{"content":{"role":"model","parts":[
+                  {"thoughtSignature":"signed-part","functionCall":{"name":"list_customer_birthdays","id":"birthdays-1","args":{"month":"2026-12"}}},
+                  {"functionCall":{"name":"list_voucher_candidates","id":"vouchers-1","args":{"month":"2026-12"}}}]}}]}
+                """);
+        var explanation = answer("""
+                {"candidates":[{"content":{"role":"model","parts":[{"text":"There were twelve birthdays and seven voucher candidates."}]}}]}
+                """);
+        when(http.send(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+                .thenReturn(calls, explanation);
+        var client = new GeminiCampaignClient(json, "test-key", "gemini-test", http);
+        var history = List.of(new GeminiCampaignClient.ChatMessage("user", "Compare birthdays with voucher candidates."));
+        var first = client.replyToChat(history, LocalDate.of(2026, 12, 7), true);
+        assertEquals(2, first.continuation().lookups().size());
+        var finalTurn = first.continuation().respond(List.of(Map.of("matchingResults", 12), Map.of("matchingResults", 7)), true);
+        assertEquals("There were twelve birthdays and seven voucher candidates.", finalTurn.text());
+
+        var requests = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(http, times(2)).send(requests.capture(), any());
+        var payload = json.readTree(body(requests.getAllValues().get(1)));
+        assertEquals("signed-part", payload.at("/contents/1/parts/0/thoughtSignature").asText());
+        assertEquals("birthdays-1", payload.at("/contents/2/parts/0/functionResponse/id").asText());
+        assertEquals(12, payload.at("/contents/2/parts/0/functionResponse/response/matchingResults").asInt());
+        assertEquals("vouchers-1", payload.at("/contents/2/parts/1/functionResponse/id").asText());
+        assertEquals("NONE", payload.at("/toolConfig/functionCallingConfig/mode").asText());
+        assertEquals(requests.getAllValues().get(0).uri(), requests.getAllValues().get(1).uri());
+    }
+
+    @Test
+    void rejectsABirthdayToolWhenTheUserSwitchesToVoucherEligibility() throws Exception {
+        HttpClient http = mock(HttpClient.class);
+        var response = answer("""
+                {"candidates":[{"content":{"parts":[{"functionCall":{
+                  "name":"list_customer_birthdays","args":{"month":"november"}}}]}}]}
+                """);
+        when(http.send(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+                .thenReturn(response);
+        var client = new GeminiCampaignClient(json, "test-key", "gemini-test", http);
+        var history = List.of(new GeminiCampaignClient.ChatMessage("user", "Show November birthdays"),
+                new GeminiCampaignClient.ChatMessage("assistant", "2 customers have birthdays in November."),
+                new GeminiCampaignClient.ChatMessage("user", "What about eligible vouchers?"));
+
+        assertThrows(GeminiCampaignClient.AgentFailure.class, () -> client.replyToChat(history, LocalDate.of(2026, 12, 7)));
+        var requests = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(http).send(requests.capture(), any());
+        var config = json.readTree(body(requests.getValue())).at("/toolConfig/functionCallingConfig");
+        assertEquals("ANY", config.path("mode").asText());
+        assertEquals("list_voucher_candidates", config.at("/allowedFunctionNames/0").asText());
     }
 
     @Test
@@ -122,6 +178,70 @@ class GeminiCampaignClientTests {
         verify(http, times(2)).send(requests.capture(), any());
         assertEquals("/v1beta/models/gemini-primary:generateContent", requests.getAllValues().get(0).uri().getPath());
         assertEquals("/v1beta/models/gemini-backup:generateContent", requests.getAllValues().get(1).uri().getPath());
+    }
+
+    @Test
+    void reportsQuotaExhaustionWithoutSendingAnotherChatRequest() throws Exception {
+        HttpClient http = mock(HttpClient.class);
+        var limit = answer("{\"error\":{\"message\":\"Quota exceeded\"}}");
+        when(limit.statusCode()).thenReturn(429);
+        when(http.send(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+                .thenReturn(limit);
+        var client = new GeminiCampaignClient(json, "test-key", "gemini-primary", "gemini-backup", http);
+        var failure = assertThrows(GeminiCampaignClient.GeminiRateLimited.class, () ->
+                client.replyToChat(List.of(new GeminiCampaignClient.ChatMessage("user", "Hello")), LocalDate.of(2026, 12, 11)));
+        assertTrue(failure.getMessage().contains("request limit"));
+        verify(http).send(any(HttpRequest.class), any());
+    }
+
+    @Test
+    void treatsACampaignToolTimeoutAsUnavailable() throws Exception {
+        HttpClient http = mock(HttpClient.class);
+        when(http.send(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+                .thenThrow(new HttpTimeoutException("Timed out"));
+        var agent = new GeminiCampaignClient(json, "test-key", "gemini-test", http).start(YearMonth.of(2026, 2));
+
+        assertThrows(GeminiCampaignClient.GeminiUnavailable.class, () -> agent.choose(EnumSet.of(CampaignTool.CHECK_STATUS)));
+    }
+
+    @Test
+    void triesTheChatBackupWhenThePrimaryResponseIsUnreadable() throws Exception {
+        HttpClient http = mock(HttpClient.class);
+        var unreadable = answer("<html>upstream error</html>");
+        var backup = answer("""
+                {"candidates":[{"content":{"parts":[{"text":"Hi!"}]}}]}
+                """);
+        when(http.send(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+                .thenReturn(unreadable).thenReturn(backup);
+        var client = new GeminiCampaignClient(json, "test-key", "gemini-primary", "gemini-backup", http);
+
+        assertEquals("Hi!", client.replyToChat(List.of(new GeminiCampaignClient.ChatMessage("user", "Hi")), LocalDate.of(2026, 12, 7)).text());
+        var requests = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(http, times(2)).send(requests.capture(), any());
+        assertEquals("/v1beta/models/gemini-backup:generateContent", requests.getAllValues().get(1).uri().getPath());
+    }
+
+    @Test
+    void backupCampaignKeepsTheSameModelForToolsAndTemplates() throws Exception {
+        HttpClient http = mock(HttpClient.class);
+        var tool = answer("""
+                {"candidates":[{"content":{"parts":[{"functionCall":{"name":"check_campaign_status","args":{}}}]}}]}
+                """);
+        var templateText = json.writeValueAsString(Map.of("subject", "Birthday wishes", "body", "Happy birthday, {{name}}!"));
+        var template = answer(json.writeValueAsString(Map.of("candidates", List.of(Map.of("content",
+                Map.of("parts", List.of(Map.of("text", templateText))))))));
+        when(http.send(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+                .thenReturn(tool).thenReturn(template);
+        var client = new GeminiCampaignClient(json, "test-key", "gemini-chat", "", "gemini-campaign", "gemini-backup", http);
+
+        assertEquals(CampaignTool.CHECK_STATUS, client.startBackup(YearMonth.of(2026, 12), CampaignWorkflow.EMAIL)
+                .choose(EnumSet.of(CampaignTool.CHECK_STATUS)));
+        assertEquals("Birthday wishes", client.generateBackupWorkflowTemplate(CampaignWorkflow.EMAIL).subject());
+        var requests = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(http, times(2)).send(requests.capture(), any());
+        for (var request : requests.getAllValues()) {
+            assertEquals("/v1beta/models/gemini-backup:generateContent", request.uri().getPath());
+        }
     }
 
     @Test

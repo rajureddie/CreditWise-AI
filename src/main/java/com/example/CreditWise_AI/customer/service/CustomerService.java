@@ -47,8 +47,24 @@ public class CustomerService {
 
     @Transactional
     public CustomerView update(long id, CustomerDetails details) {
-        Customer customer = repository.findById(id).orElseThrow(() ->
+        return applyUpdate(forUpdate(id), details);
+    }
+
+    @Transactional
+    public CustomerView confirmUpdate(CustomerView reviewed, CustomerDetails details) {
+        Customer customer = forUpdate(reviewed.id());
+        if (!CustomerView.from(customer).equals(reviewed)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This customer changed after review. Ask Chat to prepare the edit again.");
+        }
+        return applyUpdate(customer, details);
+    }
+
+    private Customer forUpdate(long id) {
+        return repository.findForUpdate(id).orElseThrow(() ->
                 new ResponseStatusException(HttpStatus.NOT_FOUND, "Customer not found."));
+    }
+
+    private CustomerView applyUpdate(Customer customer, CustomerDetails details) {
         customer.update(details.name(), details.email(), details.dateOfBirth(), details.birthdayEmails(),
                 details.rewardsEmails());
         return CustomerView.from(customer);

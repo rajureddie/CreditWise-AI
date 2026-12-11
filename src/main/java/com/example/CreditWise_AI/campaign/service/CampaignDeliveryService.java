@@ -7,11 +7,16 @@ import jakarta.mail.internet.InternetAddress;
 import java.math.BigDecimal;
 import java.net.ConnectException;
 import java.net.UnknownHostException;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.stream.Collectors;
 import javax.net.ssl.SSLHandshakeException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -152,7 +157,7 @@ public class CampaignDeliveryService {
     }
 
     public Inbox inbox(int page) {
-        Instant staleBefore = Instant.now().minus(SEND_STATUS_WINDOW);
+        Instant staleBefore = sendingCutoff();
         var rows = sql.sql("""
                 select id, campaign_month, message_kind, recipient, subject, message_body,
                        delivered_at, delivery_state, delivery_attempted_at
@@ -161,19 +166,40 @@ public class CampaignDeliveryService {
                 .query((row, index) -> {
                     long delivered = row.getLong("delivered_at");
                     Instant deliveredAt = row.wasNull() ? null : Instant.ofEpochMilli(delivered);
-                    String state = row.getString("delivery_state");
-                    if (state == null) {
-                        state = deliveredAt == null ? "QUEUED" : "RECORDED";
-                    } else if ("SENDING".equals(state)
-                            && Instant.ofEpochMilli(row.getLong("delivery_attempted_at")).isBefore(staleBefore)) {
-                        state = "UNCONFIRMED";
-                    }
+                    String state = deliveryState(row.getString("delivery_state"), deliveredAt != null,
+                            row.getLong("delivery_attempted_at"), staleBefore);
                     return new Message(row.getLong("id"), row.getString("campaign_month"),
                             row.getString("message_kind"), row.getString("recipient"), row.getString("subject"),
                             row.getString("message_body"), deliveredAt, state);
                 }).list();
         var result = page(rows);
         return new Inbox(result.rows(), result.hasMore(), deliveryMode());
+    }
+
+    public Map<String, Long> deliveryCounts(YearMonth month) {
+        return deliveryCountsByKind(month).values().stream().flatMap(counts -> counts.entrySet().stream())
+                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, Long::sum));
+    }
+
+    public Map<String, Map<String, Long>> deliveryCountsByKind(YearMonth month) {
+        Instant staleBefore = sendingCutoff();
+        var states = sql.sql("""
+                select message_kind, delivery_state, delivered_at, delivery_attempted_at
+                from campaign_mail where campaign_month = ?
+                """).param(month.toString()).query((row, index) -> Map.entry(row.getString("message_kind"),
+                deliveryState(row.getString("delivery_state"), row.getObject("delivered_at") != null,
+                        row.getLong("delivery_attempted_at"), staleBefore))).list();
+        return states.stream().collect(Collectors.groupingBy(Map.Entry::getKey,
+                Collectors.groupingBy(Map.Entry::getValue, Collectors.counting())));
+    }
+
+    public static Instant sendingCutoff() {
+        return Instant.now().minus(SEND_STATUS_WINDOW);
+    }
+
+    private String deliveryState(String state, boolean delivered, long attemptedAt, Instant staleBefore) {
+        if (state == null) return delivered ? "RECORDED" : "QUEUED";
+        return "SENDING".equals(state) && Instant.ofEpochMilli(attemptedAt).isBefore(staleBefore) ? "UNCONFIRMED" : state;
     }
 
     public String deliveryMode() {
@@ -186,16 +212,29 @@ public class CampaignDeliveryService {
                 select v.id, v.campaign_month, c.customer_reference, c.name, v.code, v.amount, v.expires_on, v.redeemed_at
                 from campaign_vouchers v join customers c on c.id = v.customer_id
                 order by v.campaign_month desc, v.id desc limit ? offset ?
-                """).params(PAGE_SIZE + 1, (long) PAGE_SIZE * page)
-                .query((row, index) -> {
-                    LocalDate expiresOn = row.getDate("expires_on").toLocalDate();
-                    boolean redeemed = row.getObject("redeemed_at") != null;
-                    String status = redeemed ? "REDEEMED" : today.isBefore(expiresOn) ? "ACTIVE" : "EXPIRED";
-                    return new Voucher(row.getLong("id"), row.getString("campaign_month"),
-                            row.getString("customer_reference"), row.getString("name"), row.getString("code"),
-                            row.getBigDecimal("amount"), expiresOn, status);
-                }).list();
+                """).params(PAGE_SIZE + 1, (long) PAGE_SIZE * page).query((row, index) -> mapVoucher(row, today)).list();
         return page(rows);
+    }
+
+    public Voucher reviewRedemption(String code) {
+        LocalDate today = calendar.today();
+        var voucher = sql.sql("""
+                select v.id, v.campaign_month, c.customer_reference, c.name, v.code, v.amount, v.expires_on, v.redeemed_at
+                from campaign_vouchers v join customers c on c.id = v.customer_id where v.code = ?
+                """).param(code.strip().toUpperCase(Locale.ROOT)).query((row, index) -> mapVoucher(row, today)).optional()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Voucher code not found."));
+        if (!"ACTIVE".equals(voucher.status())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This voucher is " + voucher.status().toLowerCase(Locale.ROOT) + ".");
+        }
+        return voucher;
+    }
+
+    private Voucher mapVoucher(ResultSet row, LocalDate today) throws SQLException {
+        LocalDate expiresOn = row.getDate("expires_on").toLocalDate();
+        boolean redeemed = row.getObject("redeemed_at") != null;
+        String status = redeemed ? "REDEEMED" : today.isBefore(expiresOn) ? "ACTIVE" : "EXPIRED";
+        return new Voucher(row.getLong("id"), row.getString("campaign_month"), row.getString("customer_reference"),
+                row.getString("name"), row.getString("code"), row.getBigDecimal("amount"), expiresOn, status);
     }
 
     public void redeem(long id) {

@@ -1,5 +1,7 @@
 package com.example.CreditWise_AI.customer.repository;
 
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import com.example.CreditWise_AI.customer.model.Customer;
 import java.util.Collection;
 import java.util.List;
@@ -13,6 +15,10 @@ public interface CustomerRepository extends JpaRepository<Customer, Long> {
     boolean existsByCustomerReference(String reference);
 
     Optional<Customer> findByCustomerReference(String reference);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from Customer c where c.id = :id")
+    Optional<Customer> findForUpdate(long id);
 
     @Query("select count(c) from Customer c where month(c.dateOfBirth) = :month")
     long countBirthdays(int month);

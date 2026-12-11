@@ -19,6 +19,41 @@ import org.springframework.web.server.ResponseStatusException;
 
 class CampaignAgentTests {
     @Test
+    void bothCampaignAgentsUseTheSecondGeminiModelBeforeJava() {
+        for (var type : EnumSet.of(CampaignWorkflow.EMAIL, CampaignWorkflow.VOUCHER)) {
+            var gemini = mock(GeminiCampaignClient.class);
+            var primary = mock(GeminiCampaignClient.Conversation.class);
+            var backup = mock(GeminiCampaignClient.Conversation.class);
+            var campaigns = mock(CampaignRunService.class);
+            var previews = mock(CampaignPreviewService.class);
+            var customers = mock(CustomerRepository.class);
+            var activity = mock(AgentActivity.class);
+            var month = YearMonth.of(2026, 2);
+            var check = type == CampaignWorkflow.EMAIL ? CampaignTool.CHECK_BIRTHDAYS : CampaignTool.CHECK_SPENDING;
+            var send = type == CampaignWorkflow.EMAIL ? CampaignTool.SEND_BIRTHDAY_EMAILS : CampaignTool.SEND_VOUCHERS;
+            var result = new CampaignRunService.Outcome(null, false, false, 0, 0, 0);
+            when(gemini.configured()).thenReturn(true);
+            when(gemini.hasCampaignBackup()).thenReturn(true);
+            when(gemini.campaignFallbackModel()).thenReturn("gemini-backup");
+            when(gemini.start(month, type)).thenReturn(primary);
+            when(gemini.startBackup(month, type)).thenReturn(backup);
+            when(primary.choose(EnumSet.of(CampaignTool.CHECK_STATUS))).thenThrow(new GeminiCampaignClient.GeminiUnavailable());
+            when(backup.choose(EnumSet.of(CampaignTool.CHECK_STATUS))).thenReturn(CampaignTool.CHECK_STATUS);
+            when(backup.choose(EnumSet.of(check))).thenReturn(check);
+            when(backup.choose(EnumSet.of(send))).thenReturn(send);
+            when(previews.preview(month)).thenReturn(new CampaignPreviewService.Preview("2026-02", "2026-01", 0, 0, 0, 0, 0, 0, 0, java.util.List.of()));
+            when(campaigns.runWithBackupTemplates(month, type)).thenReturn(result);
+
+            var coordinator = new CampaignAgent(gemini, campaigns, previews, customers, activity);
+            assertEquals(result, coordinator.run(month, type));
+            verify(backup).choose(EnumSet.of(check));
+            verify(campaigns, never()).runWithDefaultTemplates(any(), any());
+            verify(activity).record(anyString(), eq(month), eq("GEMINI"), eq(send.apiName), eq("SUCCEEDED"),
+                    contains("gemini-backup"), eq(type));
+        }
+    }
+
+    @Test
     void anUnavailableGeminiFallsBackToJavaWithoutChangingTheAgentScopes() {
         var gemini = mock(GeminiCampaignClient.class);
         var email = mock(GeminiCampaignClient.Conversation.class);

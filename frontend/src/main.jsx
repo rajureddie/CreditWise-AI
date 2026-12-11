@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Activity, AlertCircle, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Download, Pencil,
@@ -12,6 +12,7 @@ import Campaigns from './Campaigns';
 import CampaignOutput from './CampaignOutput';
 import AgentActivity from './AgentActivity';
 import Chat from './Chat';
+import './theme.css';
 import './styles.css';
 
 const colors = ['lavender', 'ocean', 'mint', 'peach'];
@@ -173,13 +174,32 @@ const sections = navigation.flatMap(({ label, items }) => items.map((item) => ({
 
 function App() {
   const [route, setRoute] = useState(() => location.hash.slice(1));
+  const [agenticMode, setAgenticMode] = useState(() => sessionStorage.getItem('creditwise.agenticMode') === 'on');
+  const [campaignGoal, setCampaignGoal] = useState('');
   useEffect(() => {
     const update = () => setRoute(location.hash.slice(1));
     window.addEventListener('hashchange', update);
     return () => window.removeEventListener('hashchange', update);
   }, []);
   const { id, title, View, group } = sections.find((section) => section.id === route) || sections[0];
-  useEffect(() => { document.title = `${title} | CreditWise AI`; }, [title]);
+  const forestChat = id === 'chat' && agenticMode;
+  const pageTitle = forestChat ? 'Campaign studio' : title;
+  useLayoutEffect(() => {
+    document.documentElement.classList.toggle('forest-chat', forestChat);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', forestChat ? '#0d1d17' : '#17362d');
+  }, [forestChat]);
+  useEffect(() => { document.title = `${pageTitle} | CreditWise AI`; }, [pageTitle]);
+
+  function toggleAgenticMode() {
+    const enabled = !agenticMode;
+    sessionStorage.setItem('creditwise.agenticMode', enabled ? 'on' : 'off');
+    setAgenticMode(enabled);
+  }
+
+  function reviewInChat(month) {
+    setCampaignGoal(`Prepare a live campaign run for ${month}.`);
+    location.hash = 'chat';
+  }
 
   return (
     <div className="layout">
@@ -204,8 +224,18 @@ function App() {
         </nav>
       </aside>
       <div className="workspace">
-        <header className="topbar"><span>{group}</span><ChevronRight size={13} aria-hidden="true" /><strong>{title}</strong></header>
-        <main className={`content content-${id}`} id="main-content" tabIndex={-1}><View /></main>
+        <header className="topbar">
+          <div className="breadcrumbs"><span>{group}</span><ChevronRight size={13} aria-hidden="true" /><strong>{pageTitle}</strong></div>
+          <button className="agentic-switch" type="button" role="switch" aria-label="Agentic Mode"
+            aria-checked={agenticMode} onClick={toggleAgenticMode}>
+            Agentic Mode <span className="agentic-switch-track" aria-hidden="true" />
+            <span className="agentic-switch-state" aria-hidden="true">{agenticMode ? 'On' : 'Off'}</span>
+          </button>
+        </header>
+        <main className={`content content-${id}`} id="main-content" tabIndex={-1}>
+          <View agenticMode={agenticMode} initialGoal={campaignGoal} onGoalLoaded={() => setCampaignGoal('')}
+            onReviewInChat={reviewInChat} />
+        </main>
       </div>
     </div>
   );

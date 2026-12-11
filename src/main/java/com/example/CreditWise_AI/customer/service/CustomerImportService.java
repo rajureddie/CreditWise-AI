@@ -14,6 +14,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.LongPredicate;
+import org.springframework.core.io.InputStreamSource;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -34,6 +36,10 @@ public class CustomerImportService {
     }
 
     public ImportResult process(MultipartFile file, boolean confirm) {
+        return process(file, confirm, row -> true);
+    }
+
+    public ImportResult process(InputStreamSource file, boolean confirm, LongPredicate approved) {
         List<ParsedRow> parsedRows = CsvUpload.read(file, REQUIRED, OPTIONAL).stream().map(this::parse).toList();
         List<String> references = parsedRows.stream().filter(row -> row.customer() != null)
                 .map(row -> row.customer().normalizedReference()).distinct().toList();
@@ -43,16 +49,16 @@ public class CustomerImportService {
         var rows = new ArrayList<ImportRow>(parsedRows.size());
 
         for (ParsedRow parsed : parsedRows) {
-            rows.add(evaluate(parsed, existingReferences, seenReferences, confirm));
+            rows.add(evaluate(parsed, existingReferences, seenReferences, confirm, approved));
         }
 
         int ready = count(rows, Status.READY);
         int added = count(rows, Status.ADDED);
         int duplicates = count(rows, Status.DUPLICATE);
-        return new ImportResult(rows.size(), ready, added, duplicates, rows.size() - ready - added - duplicates, rows);
+        return new ImportResult(rows.size(), ready, added, duplicates, count(rows, Status.INVALID), rows);
     }
 
-    private ImportRow evaluate(ParsedRow row, Set<String> existing, Set<String> seen, boolean confirm) {
+    private ImportRow evaluate(ParsedRow row, Set<String> existing, Set<String> seen, boolean confirm, LongPredicate approved) {
         if (row.customer() == null) {
             return row.result(Status.INVALID, row.issue());
         }
@@ -60,9 +66,13 @@ public class CustomerImportService {
         if (existing.contains(reference)) {
             return row.result(Status.DUPLICATE, "Customer reference already exists.");
         }
-        if (!seen.add(reference)) {
+        if (seen.contains(reference)) {
             return row.result(Status.DUPLICATE, "Customer reference appears earlier in this file.");
         }
+        if (confirm && !approved.test(row.row())) {
+            return row.result(Status.SKIPPED, "This row was not ready when you reviewed the file.");
+        }
+        seen.add(reference);
         if (!confirm) {
             return row.result(Status.READY, "");
         }
@@ -119,7 +129,7 @@ public class CustomerImportService {
         return (int) rows.stream().filter(row -> row.status() == status).count();
     }
 
-    public enum Status { READY, ADDED, DUPLICATE, INVALID }
+    public enum Status { READY, ADDED, DUPLICATE, INVALID, SKIPPED }
 
     private record ParsedRow(long row, String customerReference, String name, NewCustomer customer, String issue) {
         ImportRow result(Status status, String reason) {
